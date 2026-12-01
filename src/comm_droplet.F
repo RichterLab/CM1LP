@@ -876,7 +876,7 @@ contains
      ! by a normal integer type of length
 
      use constants, only : i8
-     use input, only : myid,numprocs,ierr,nparcelsLocalActive
+     use input, only : myid,numprocs,ierr,nparcelsLocalActive,npvals
      use mpi
 
      implicit none
@@ -886,11 +886,19 @@ contains
                                                           ! over the whole domain
 
      ! Local variable
-     integer :: i,tag
+     integer :: i,tag,local_count
+
+     ! The global droplet count is 64-bit, but each rank's MPI payload
+     ! must fit in the default integer count used by MPI_SEND and MPI_RECV.
+     if ( nparcelsLocalActive > huge(local_count)/max(1,npvals) ) then
+        print *, 'Active droplet payload exceeds the MPI count limit on rank ',myid
+        call mpi_abort(MPI_COMM_WORLD,1,ierr)
+     end if
+     local_count = int(nparcelsLocalActive)
 
      ! Collect the number of active droplets from each MPI rank
      if ( myid .eq. 0 ) then
-        nparcels_per_mpi(1) = nparcelsLocalActive
+        nparcels_per_mpi(1) = local_count
         nparcelstot = nparcels_per_mpi(1)
         do i = 2, numprocs
            tag = 98765 + i - 1
@@ -900,7 +908,7 @@ contains
         end do
      else
         tag = 98765 + myid
-        call mpi_send(nparcelsLocalActive,1,MPI_INTEGER, &
+        call mpi_send(local_count,1,MPI_INTEGER, &
                       0,tag,MPI_COMM_WORLD,ierr)
      end if
 
@@ -939,7 +947,7 @@ contains
 
      ! Collect the information of active droplets from each MPI rank
      if ( myid .eq. 0 ) then
-        end_loc = min(nparcelsout,nparcelsLocalActive)
+        end_loc = min(nparcelsout,nparcels_per_mpi(1))
         do iv = 1, npvals
            do np = 1, end_loc 
               rbuf(np,iv) = pdata(np,iv)
@@ -949,7 +957,7 @@ contains
         do i = 2, numprocs
            allocate( tmp_buf(nparcels_per_mpi(i),npvals) )
            tag = 98765 + i - 1
-           call mpi_recv(tmp_buf,nparcels_per_mpi(i)*npvals, &
+           call mpi_recv(tmp_buf,size(tmp_buf), &
                          MPI_REAL,i-1,tag,MPI_COMM_WORLD, &
                          MPI_STATUS_IGNORE,ierr)
            tmp = tmp + nparcels_per_mpi(i-1)
@@ -974,7 +982,7 @@ contains
               tmp_buf(np,iv) = pdata(np,iv)
            end do
         end do
-        call mpi_send(tmp_buf,nparcelsLocalActive*npvals, &
+        call mpi_send(tmp_buf,size(tmp_buf), &
                       MPI_REAL,0,tag,MPI_COMM_WORLD,ierr)
         deallocate(tmp_buf)
      end if

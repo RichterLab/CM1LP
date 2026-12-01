@@ -61,6 +61,9 @@
       real, intent(inout), dimension(nparcelsLocal,npvals) :: pdata
 
       integer :: n,np,i,j,k,iflag,jflag,kflag
+#ifdef MPI
+      integer :: parcel_count,parcel_columns
+#endif
       real :: uval,vval,wval,rx,ry,rz,w1,w2,w3,w4,w5,w6,w7,w8,wsum
       real :: rxu,ryv,rzw,rxs,rys,rzs
       real :: x3d,y3d,z3d
@@ -647,12 +650,16 @@
 !  communicate data  (for MPI runs)
 
 #ifdef MPI
+      parcel_columns = merge(npvars-1,npvars,terrain_flag)
+      if ( nparcelsLocal > huge(parcel_count)/max(1,parcel_columns) ) then
+        print *, 'Parcel payload exceeds the MPI count limit on rank ',myid
+        call mpi_abort(MPI_COMM_WORLD,1,ierr)
+      endif
+      parcel_count = int(nparcelsLocal)
       !$acc update host(pdata)
-      if( .not. terrain_flag )then
-        call MPI_ALLREDUCE(MPI_IN_PLACE,pdata(1,1),npvars*nparcelsLocal,MPI_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
-      else
-        call MPI_ALLREDUCE(MPI_IN_PLACE,pdata(1,1),(npvars-1)*nparcelsLocal,MPI_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
-        call MPI_ALLREDUCE(MPI_IN_PLACE,pdata(1,prsig),nparcelsLocal,MPI_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
+      call MPI_ALLREDUCE(MPI_IN_PLACE,pdata(1,1),parcel_columns*parcel_count,MPI_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
+      if( terrain_flag )then
+        call MPI_ALLREDUCE(MPI_IN_PLACE,pdata(1,prsig),parcel_count,MPI_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
       endif
       !$acc update device(pdata)
 #endif
