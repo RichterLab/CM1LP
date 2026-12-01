@@ -612,7 +612,7 @@
       logical :: msk(nparcelsLocal)
 
       logical, parameter :: verbose=.false.
-      integer :: errcode
+      integer :: errcode,current_rank
       integer(i8) :: nactive_new
       integer :: badActive, firstBad, lastBad
       integer :: badCompact, firstBadCompact, lastBadCompact
@@ -844,8 +844,9 @@
     dlogsig_gt2 = 0
     dlogsig_gt5 = 0
 
+    current_rank = myid
     !JMD WARNING: Loop does not yet match CPU version.
-    !$acc parallel default(present)
+    !$acc parallel default(present) firstprivate(current_rank)
     !$acc loop gang vector private(dlogsig_abs,dlogsig_valid,background_reinject_slot,population_slot) &
     !$acc reduction(+:num_fallout,num_fallout_reinject) reduction(max:errcode) &
     !$acc reduction(+:dlogsig_sum,dlogsig_count,dlogsig_gt05,dlogsig_gt1,dlogsig_gt2,dlogsig_gt5) &
@@ -963,7 +964,7 @@
       seed_base = mod(abs(int(pidx,i8))*1000003_i8,2147483647_i8)
       seed_base = mod(seed_base + abs(int(procidx,i8))*9176_i8,2147483647_i8)
 
-      call BE_integration (dt,dbldt,nstep,mtime,np,pidx,procidx,seed_base,pdata,pdata_locind,xf,yf,zf, &
+      call BE_integration (dt,dbldt,nstep,mtime,np,pidx,procidx,current_rank,seed_base,pdata,pdata_locind,xf,yf,zf, &
                            iflag,jflag, &
                            x3d,y3d,z3d,sig3d,uval,vval,wval,qval, &
                            khhval,khvval,dkhvdzval, &
@@ -3367,7 +3368,7 @@
 
 !----------------------------------------------------------------------
 
-   subroutine BE_integration(dt,dbldt,nstep,mtime,np,pidx,procidx,seed_base,pdata,pdata_locind,xf,yf,zf, &
+   subroutine BE_integration(dt,dbldt,nstep,mtime,np,pidx,procidx,current_rank,seed_base,pdata,pdata_locind,xf,yf,zf, &
                              iflag,jflag, &
                              x3d,y3d,z3d,sig3d,uval,vval,wval,qval, &
                              khhval,khvval,dkhvdzval, &
@@ -3386,7 +3387,7 @@
           prz,pru,prv, &
           prw,prt,prqv,prprs,prrho,pract,prtime,prmult,ni,nj,mywest, &
           mysw,mynw,myeast,myse,myne,mysouth,mynorth,nparcelsLocal, &
-          myid,dx,dy,pi_sp,pi_dp,ngxy,nbc,sbc,ebc,wbc,tsk0,drop_evap,drop_sgs_opt, &
+          dx,dy,pi_sp,pi_dp,ngxy,nbc,sbc,ebc,wbc,tsk0,drop_evap,drop_sgs_opt, &
           drop_stability_diag
       use constants , only : rhow,rhow_dp,rho_solute,undefined_index,cpl,cpl_dp,cp_dp,i8
       use comm_module
@@ -3399,7 +3400,7 @@
       real, intent(in), dimension(ib:ie+1) :: xf
       real, intent(in), dimension(jb:je+1) :: yf
       real, intent(in), dimension(ib:ie,jb:je,kb:ke+1) :: zf
-      integer, intent(in) :: nstep,np,pidx,procidx,iflag,jflag
+      integer, intent(in) :: nstep,np,pidx,procidx,current_rank,iflag,jflag
       integer(i8), intent(in) :: seed_base
       logical, intent(in) :: debug
       real, intent(inout) :: x3d,y3d,z3d,sig3d
@@ -3668,7 +3669,7 @@
       if (drop_stability_diag.ge.3 .and. &
           abs(tval-pdata(np,prtp)).gt.10.0) then
          print *, 'DROP_DT_DETAIL step=',nstep,' mtime=',mtime, &
-                  ' rank=',myid,' np=',np,' procidx=',procidx,' pidx=',pidx, &
+                  ' rank=',current_rank,' np=',np,' procidx=',procidx,' pidx=',pidx, &
                   ' x=',pdata(np,prx),' y=',pdata(np,pry),' z=',pdata(np,prz), &
                   ' dT=',tval-pdata(np,prtp),' Tf=',tval, &
                   ' Tp=',pdata(np,prtp),' Tp_old=',tp0, &
@@ -6818,10 +6819,12 @@
 
       ! Both coefficients are odd so common power-of-two strides also mix
       ! the permanent particle index and its originating MPI rank.
-      trajectory_hash = modulo((abs(int(pidx,i8))+1_i8)*1000003_i8 + &
-                               (abs(int(procidx,i8))+1_i8)*91771_i8, &
-                               hash_modulus)
-      selected = modulo(trajectory_hash,int(stride,i8)).eq.0_i8
+      ! The hash input is positive, so MOD gives the same remainder as
+      ! MODULO without NVFORTRAN's host-only 64-bit MODULO routine.
+      trajectory_hash = mod((abs(int(pidx,i8))+1_i8)*1000003_i8 + &
+                            (abs(int(procidx,i8))+1_i8)*91771_i8, &
+                            hash_modulus)
+      selected = mod(int(trajectory_hash),stride).eq.0
 
       end function trajectory_is_selected
 
