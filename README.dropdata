@@ -9,7 +9,7 @@ When `iprcl=1` and `prcl_droplet=1`, particle snapshots are written by
 
 The existing `prclfrq` schedule and startup/restart sequencing still apply.
 Each file contains one snapshot, including every active superdroplet and
-every stored `pdata` column. `write_frac_droplet` does not apply. Snapshot
+only fields maintained by the droplet path. `write_frac_droplet` does not apply. Snapshot
 output always uses netCDF, independently of `output_format` for gridded
 output. Building requires `USE_NETCDF=true` and a netCDF library with
 netCDF-4 support. A build without netCDF stops with an explanatory message
@@ -32,14 +32,22 @@ and trajectory output retain their existing paths and formats.
   bit-packed IDs in `pdata`. Their pair identifies a particle across MPI
   migration; row order does not. These are creation ranks, not current owners.
 - `age`: particle residence time, distinct from the snapshot's `time`.
-- Global attributes: active `particle_count`, `npvals`, CM1 version, snapshot
-  format version, and interpretation notes.
+- Global attributes: active `particle_count`, source array width `npvals`,
+  number of exported particle fields `particle_field_count`, CM1 version,
+  snapshot format version (2), and interpretation notes.
 
-Optional legacy parcel diagnostic columns are saved as stored, without
-recomputing them; their presence does not imply that droplet physics populates
-them. Unmapped columns are preserved as `pdata_NNNN`, with unknown units,
-rather than silently omitted. Multiplicity describes how many physical
-particles each superdroplet represents.
+Exported fields include positions, particle and interpolated air velocities,
+SGS velocity state, current and birth radii, solute mass, hygroscopicity,
+particle and air temperatures, air vapor mixing ratio, pressure and density,
+multiplicity, active flag, IDs, age, population, component B fraction, and
+ancestral collisions. Terrain height and terrain-following position are
+included when allocated. Multiplicity describes how many physical particles
+each superdroplet represents.
+
+Legacy parcel diagnostics such as reflectivity, buoyancy, vorticity, and
+passive-tracer sampling are omitted, even if parcel options allocate columns
+for them. There are no generic `pdata_NNNN` fallback variables. The old
+parcel options and the in-memory `pdata` layout are unchanged.
 
 ## I/O and limits
 

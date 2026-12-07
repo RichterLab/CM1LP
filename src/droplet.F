@@ -6670,12 +6670,12 @@
       ! bounded column chunks; neither a global pdata copy nor a full-rank
       ! receive buffer is allocated.  Row order is rank/local-storage order,
       ! not identity: (creation_rank,particle_id) identifies a particle.
+      ! Only fields maintained by the droplet path are selected for output.
       use input, only : nparcelsLocal,nparcelsLocalActive,npvals,myid,numprocs, &
           cm1version,prx,pry,prz,prvpx,prvpy,prvpz,prusgs,prvsgs,prwsgs, &
           prsigsgs,prrp,prrp0,prms,prkap,prtp,prmult,pract,prt,prqv, &
           prprs,prrho,prpidx,prprocidx,pru,prv,prw,prtime,prpop,prfracb, &
-          prncoll,prth,prpt1,prpt2,prq1,prq2,prnc1,prnc2,prkm,prkh, &
-          prtke,prdbz,prb,prvpg,przv,prqsl,prqsi,prznt,prust,przs,prsig
+          prncoll,przs,prsig
       use constants, only : i8
 #ifdef NETCDF
       use netcdf
@@ -6722,11 +6722,10 @@
          if(myid.eq.0) print *, 'Invalid droplet snapshot count or sequence: ',total_count,prec
          call stopcm1
       endif
-      do iv=1,npvals
-         write(names(iv),'("pdata_",i4.4)') iv
-         units(iv) = 'unknown'
-         descriptions(iv) = 'Stored pdata column; see pdata_column attribute and source layout'
-      enddo
+      ! Unselected columns remain unnamed and are neither defined nor sent.
+      ! In particular, legacy parcel options may allocate columns that the
+      ! droplet path never fills; those must not appear as physical data.
+      names = ''
       call field(prx,'x','m','Particle x position in model coordinates')
       call field(pry,'y','m','Particle y position in model coordinates')
       call field(prz,'z','m','Particle height above sea level')
@@ -6757,32 +6756,6 @@
       call field(prpop,'population','1','Population label: 0 unset, 1 A, 2 B, 3 mixed')
       call field(prfracb,'fraction_b','1','Component B fraction of dry solute mass')
       call field(prncoll,'ancestral_collisions','1','Ancestral collisions per represented physical droplet')
-      call field(prth,'air_theta','K','Stored parcel potential temperature diagnostic')
-      do n=prpt1,prpt2
-         if(prpt1.le.0) exit
-         call indexed_field(n,'passive_tracer',n-prpt1+1,'kg kg-1')
-      enddo
-      do n=prq1,prq2
-         if(prq1.le.0) exit
-         call indexed_field(n,'hydrometeor',n-prq1+1,'kg kg-1')
-      enddo
-      do n=prnc1,prnc2
-         if(prnc1.le.0) exit
-         call indexed_field(n,'number_concentration',n-prnc1+1,'unknown')
-      enddo
-      call field(prkm,'km_horizontal','m2 s-1','Stored horizontal momentum diffusivity')
-      if(prkm.gt.0) call field(prkm+1,'km_vertical','m2 s-1','Stored vertical momentum diffusivity')
-      call field(prkh,'kh_horizontal','m2 s-1','Stored horizontal scalar diffusivity')
-      if(prkh.gt.0) call field(prkh+1,'kh_vertical','m2 s-1','Stored vertical scalar diffusivity')
-      call field(prtke,'tke','m2 s-2','Stored turbulent kinetic energy')
-      call field(prdbz,'reflectivity','dBZ','Stored radar reflectivity')
-      call field(prb,'buoyancy','m s-2','Stored buoyancy')
-      call field(prvpg,'vertical_pressure_acceleration','m s-2','Stored vertical pressure gradient diagnostic')
-      call field(przv,'vertical_vorticity','s-1','Stored vertical vorticity')
-      call field(prqsl,'qv_saturation_liquid','kg kg-1','Stored saturation mixing ratio over liquid')
-      call field(prqsi,'qv_saturation_ice','kg kg-1','Stored saturation mixing ratio over ice')
-      call field(prznt,'roughness_length','m','Stored surface roughness length')
-      call field(prust,'friction_velocity','m s-1','Stored friction velocity')
       call field(przs,'surface_height','m','Terrain height at particle position')
       call field(prsig,'sigma','m','Particle terrain-following vertical coordinate')
 
@@ -6800,16 +6773,18 @@
          call disp_err(nf90_put_att(ncid,time_var,'units','s'),.true.)
          call disp_err(nf90_put_att(ncid,time_var,'long_name','Simulation time since model start'),.true.)
          call disp_err(nf90_put_att(ncid,nf90_global,'CM1_version',trim(cm1version)),.true.)
-         call disp_err(nf90_put_att(ncid,nf90_global,'snapshot_format_version',1),.true.)
+         call disp_err(nf90_put_att(ncid,nf90_global,'snapshot_format_version',2),.true.)
          call disp_err(nf90_put_att(ncid,nf90_global,'particle_count',int(total_count)),.true.)
          call disp_err(nf90_put_att(ncid,nf90_global,'npvals',npvals),.true.)
+         call disp_err(nf90_put_att(ncid,nf90_global,'particle_field_count',count(names.ne.'')),.true.)
          call disp_err(nf90_put_att(ncid,nf90_global,'particle_identity', &
               'Use the pair (creation_rank, particle_id); row order can change between snapshots'),.true.)
          call disp_err(nf90_put_att(ncid,nf90_global,'state_note', &
-              'All active stored pdata records; optional legacy parcel diagnostics are not recomputed'),.true.)
+              'All active droplets; only fields maintained by the droplet path are included'),.true.)
          real_type = nf90_float
          if(precision(1.0).gt.6) real_type = nf90_double
          do iv=1,npvals
+            if(names(iv).eq.'') cycle
             n = real_type
             if(iv.eq.prpidx.or.iv.eq.prprocidx) n = nf90_int
             call disp_err(nf90_def_var(ncid,trim(names(iv)),n,(/particle_dim/),varids(iv)),.true.)
@@ -6831,6 +6806,7 @@
             first = int(local_first)
             start_index = int(offset+local_first)
             do iv=1,npvals
+               if(names(iv).eq.'') cycle
                identity_column = iv.eq.prpidx.or.iv.eq.prprocidx
                if(myid.eq.rank) then
                   if(identity_column) then
@@ -6893,13 +6869,6 @@
       descriptions(column) = description
       end subroutine field
 
-      subroutine indexed_field(column,prefix,index,unit)
-      integer, intent(in) :: column,index
-      character(len=*), intent(in) :: prefix,unit
-      character(len=40) :: name
-      write(name,'(a,"_",i3.3)') prefix,index
-      call field(column,trim(name),unit,'Stored optional parcel diagnostic; not recomputed for snapshots')
-      end subroutine indexed_field
 #endif
       end subroutine write_drop_snapshot_nc
 
