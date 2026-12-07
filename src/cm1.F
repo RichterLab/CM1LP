@@ -59,7 +59,7 @@ end module cuda_rt
       use azimavg_module
       use hifrq_module, only : writeout_hifrq
       use parcel_module
-      use droplet_module, only : droplet_diag
+      use droplet_module, only : droplet_diag,write_drop_snapshot_nc
       use init_physics_module
       use init_surface_module
       use ib_module
@@ -2498,7 +2498,7 @@ end module cuda_rt
       rstat = 0.0
 
 
-      if( iprcl.eq.1 )  &
+      if( iprcl.eq.1 .and. prcl_droplet.ne.1 )  &
       call       setup_parcel_vars(name_prcl,desc_prcl,unit_prcl,qname)
 
 
@@ -3778,7 +3778,11 @@ end module cuda_rt
                                   tkw1,tkw2,tke1,tke2,tks1,tks2,tkn1,tkn2)
             end if
 
-            call parcel_write(prec,rtime,qname,name_prcl,desc_prcl,unit_prcl,pdata,ploc)
+            if ( prcl_droplet.eq.1 ) then
+               call write_drop_snapshot_nc(prec,mtime,pdata)
+            else
+               call parcel_write(prec,rtime,qname,name_prcl,desc_prcl,unit_prcl,pdata,ploc)
+            endif
 
             prec = prec+1
             if ( prclfrq.gt.0.0 ) then
@@ -3795,7 +3799,7 @@ end module cuda_rt
          else
            if ( startup ) then
              if (myid.eq.0) print *
-             if (myid.eq.0) print *,'  NOTE:  skipping parcel_write '
+             if (myid.eq.0) print *,'  NOTE:  skipping particle snapshot output '
              if (myid.eq.0) print *
            end if
          end if

@@ -1,0 +1,57 @@
+# Droplet snapshots
+
+When `iprcl=1` and `prcl_droplet=1`, particle snapshots are written by
+`write_drop_snapshot_nc` in `src/droplet.F` as:
+
+    cm1out_dropdata_000001.nc
+    cm1out_dropdata_000002.nc
+    ...
+
+The existing `prclfrq` schedule and startup/restart sequencing still apply.
+Each file contains one snapshot, including every active superdroplet and
+every stored `pdata` column. `write_frac_droplet` does not apply. Snapshot
+output always uses netCDF, independently of `output_format` for gridded
+output. Building requires `USE_NETCDF=true` and a netCDF library with
+netCDF-4 support. A build without netCDF stops with an explanatory message
+when a droplet snapshot is requested.
+
+The previous droplet `cm1out_pdata_XXXXXX.dat` and `cm1out_parcel.ctl`
+outputs are no longer generated. Existing files from earlier runs are not
+removed. Legacy non-droplet parcel output, restart files, droplet statistics,
+and trajectory output retain their existing paths and formats.
+
+## Contents
+
+- `time`: scalar, double-precision simulation time in seconds since model start.
+- `particle`: dimension equal to the active superdroplet count at this time.
+  An empty snapshot has a zero-length unlimited particle dimension.
+- Particle state: named one-dimensional variables, with `units`, `long_name`,
+  and a one-based `pdata_column` attribute linking them to the source layout.
+  Real values retain the precision of the build's default real type.
+- `particle_id` and `creation_rank`: integer variables decoded from the
+  bit-packed IDs in `pdata`. Their pair identifies a particle across MPI
+  migration; row order does not. These are creation ranks, not current owners.
+- `age`: particle residence time, distinct from the snapshot's `time`.
+- Global attributes: active `particle_count`, `npvals`, CM1 version, snapshot
+  format version, and interpretation notes.
+
+Optional legacy parcel diagnostic columns are saved as stored, without
+recomputing them; their presence does not imply that droplet physics populates
+them. Unmapped columns are preserved as `pdata_NNNN`, with unknown units,
+rather than silently omitted. Multiplicity describes how many physical
+particles each superdroplet represents.
+
+## I/O and limits
+
+MPI ranks transfer columns in chunks of at most 65,536 particles, and rank 0
+writes each chunk directly into its destination range. Extra data buffers
+are bounded by the chunk size, plus an array of counts over MPI ranks; there
+is no full-population gather. Disk output remains serial through rank 0.
+
+The netCDF start/count interface used here still requires the global particle
+dimension to fit in a default Fortran integer (normally 2,147,483,647).
+Unrepresentable counts and sequence numbers outside 1..999999 stop explicitly.
+This change does not address the separate gather and count limits in restart I/O.
+
+Gridded and particle snapshot counters remain independent. Pair files using
+their actual simulation times, rather than matching sequence numbers alone.
