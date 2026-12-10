@@ -28,6 +28,7 @@
  testcase  =  0,
  adapt_dt  =  0,
  irst      =  0,
+ ifields   =  0,
  rstnum    =  1,
  iconly    =  0,
  hadvordrs =  5,

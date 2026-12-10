@@ -211,6 +211,13 @@
 
  irst - Is this a restart?  (0=no, 1=yes)
 
+ ifields - Initialize Eulerian fields from restart-format field files without
+           a full restart?  (0=no, default; 1=yes)
+           Use with irst=0.  Uses restart_format, restart_filetype, and rstnum
+           to select the input files.  Does not restore model time, particle
+           state, or the full physics history.  Ordinary cm1out volume files
+           are not supported by this reader.
+
  rstnum - If this is a restart, this variable specifies the number of the
           restart file.  For example, for file cm1out_0000_0002_rst.dat,
           rstnum is 2.

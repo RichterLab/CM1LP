@@ -163,6 +163,7 @@
               bl_mynn_cloudmix,bl_mynn_mixqt,initflag,spp_pbl,bl_mynn_output, &
               nutk,nvtk,nwtk
 
+      integer :: ifields = 0  ! Initialize Eulerian fields without a full restart.
       integer(i8) :: nparcelsInit,nparcelsMax,nparcelsRest,nparcelsLocal, &
                      nparcelsLocalActive
       integer :: drop_sgs_opt = 0
@@ -308,7 +309,7 @@
       namelist /param1/ dx,dy,dz,dtl,timax,run_time,                    &
                         tapfrq,rstfrq,statfrq,prclfrq
       namelist /param2/                                                 &
-          cm1setup,testcase,adapt_dt,irst,rstnum,iconly,                &
+          cm1setup,testcase,adapt_dt,irst,ifields,rstnum,iconly,        &
           hadvordrs,vadvordrs,hadvordrv,vadvordrv,                      &
           advwenos,advwenov,weno_order,                                 &
           apmasscon,idiff,mdiff,difforder,imoist,                       &
