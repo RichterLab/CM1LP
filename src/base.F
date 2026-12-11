@@ -1294,6 +1294,7 @@
 
         !psurf = 101510.0    ! surface pressure (Pa)
         psurf = 83230.0    ! surface pressure (Pa)
+        if( testcase.eq.16 ) psurf = pi_chamber%surface_pressure
 
       DO j=jb,je
       DO i=ib,ie

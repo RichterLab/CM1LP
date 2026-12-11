@@ -87,7 +87,7 @@
       use droplet_module, only: initialize_droplet_histograms,particle_seed,ngidx, &
                                 kohler_equil_radius,lognormal_droplet, &
                                 bomex_lognormal_droplet, &
-                                bomex_logspaced_droplet, &
+                                bomex_logspaced_droplet,pi_chamber_aerosol, &
                                 aerosol_kappa_background
 #ifdef MPI
       use mpi
@@ -174,7 +174,6 @@
       double precision :: tem1,tem2,temd
       logical :: doit
 
-      real :: salinity
       integer :: values(8)
 
       ! Note:  By default, CM1 uses the same set of psuedorandom numbers 
@@ -186,6 +185,9 @@
       real :: tmpx, tmpy, tmpz
       real :: xrange, yrange, zrange
       real :: dzbot, dztop, zbuf_bot, zbuf_top
+      logical :: use_pi_dry_radius
+      double precision :: pi_aerosol_wet_radius
+      real :: pi_aerosol_solute_mass
       integer :: iloc, jloc
       integer(i8) :: np_tmp,particles_per_rank,particle_remainder, &
                      global_particle_offset,global_particle_index
@@ -611,6 +613,10 @@
            end if
         end if
 
+        use_pi_dry_radius = testcase.eq.16 .and. prcl_droplet.eq.1 .and. &
+                            pi_chamber%aerosol_dry_radius.gt.0.0d0
+        if (use_pi_dry_radius) call pi_chamber_aerosol(pi_aerosol_wet_radius,pi_aerosol_solute_mass)
+
         do n = 1, iter
 
           global_particle_index = global_particle_offset+int(n-1,i8)
@@ -718,14 +724,16 @@
                 ! B is unused. Other cases retain this salt-only default.
                 pdata(i,prpop) = pop_a
                 pdata(i,prfracb) = 0.0
-                !Droplet size (radius)
-                pdata(i,prrp) = 2.0e-6
-                pdata(i,prrp0) = 2.0e-6
-     
-                !Droplet solute mass
-                salinity = 0.066
-                pdata(i,prms) = salinity*rhow*4.0/3.0*pi*pdata(i,prrp)**3
-                pdata(i,prkap) = kappa_s
+                if (use_pi_dry_radius) then
+                   pdata(i,prrp) = real(pi_aerosol_wet_radius)
+                   pdata(i,prms) = pi_aerosol_solute_mass
+                   pdata(i,prkap) = real(pi_chamber%aerosol_kappa)
+                else
+                   pdata(i,prrp) = 2.0e-6
+                   pdata(i,prms) = 0.066*rhow*4.0/3.0*pi*pdata(i,prrp)**3
+                   pdata(i,prkap) = kappa_s
+                endif
+                pdata(i,prrp0) = pdata(i,prrp)
              end if
 
              dzbot = max(zf(iloc,jloc,kb+1)-zf(iloc,jloc,kb),1.0e-6)

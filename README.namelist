@@ -207,7 +207,12 @@
  pi_config - Pi Chamber configuration selector in &param2.
              0 = pi_verify benchmark (default)
              1 = project configuration (requires testcase=16 and axisymm=0)
-             Both values currently use the pi_verify physics settings.
+             The project uses g=9.81 m/s^2, surface pressure p00, particle
+             acceleration -sqrt(9.81*g), and a zero uniform vapor sink.
+             Startup and injected salt aerosols use a 70 nm dry radius,
+             kappa=1.28, and a wet radius in equilibrium at 95% RH and 290 K.
+             The injection rate coefficient is 0.1 cm^-3 min^-1 (0.01 for
+             the benchmark), with the existing conversion to superdroplets.
 
  adapt_dt - Use adaptive timestep?  (0=no, 1=yes)
             Model automatically adjusts timestep to maintain stability.

@@ -606,7 +606,7 @@
         call stopcm1
       endif
 
-      call set_constants( testcase )
+      call set_constants( testcase, pi_config )
 
 !-----------------------------------------------------------------------
 !  Some "dummy" checks:

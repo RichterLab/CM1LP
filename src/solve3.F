@@ -360,6 +360,7 @@
       integer :: drop_diag_neg_local,drop_diag_bad_local
       integer :: drop_diag_counts_local(4),drop_diag_counts_global(4)
       real :: dt_dropsub
+      real :: vapor_sink_rate
       real :: drop_cq4pi,drop_diag_qafter,drop_diag_dqv,drop_diag_dtheta
       real :: drop_diag_du,drop_diag_dv,drop_diag_dw,drop_diag_frac
       real :: drop_diag_thafter,drop_diag_uafter,drop_diag_vafter,drop_diag_wafter
@@ -1087,6 +1088,8 @@
             enddo
           endif
           IF( two_way_coupling.eq.1 )THEN
+            vapor_sink_rate = 0.0
+            if( testcase.eq.16 ) vapor_sink_rate = pi_chamber%vapor_sink
             if (drop_stability_diag.ge.2) then
               drop_diag_min_qv_before_local = huge(drop_diag_min_qv_before_local)
               drop_diag_min_qv_after_local = huge(drop_diag_min_qv_after_local)
@@ -1164,7 +1167,7 @@
             endif
 
             !$omp parallel do default(shared) private(i,j,k)
-            !$acc parallel loop gang vector collapse(3) default(present) private(i,j,k)
+            !$acc parallel loop gang vector collapse(3) default(present) private(i,j,k) firstprivate(vapor_sink_rate)
             do k=1,nk
             do j=1,nj+1
             do i=1,ni+1
@@ -1173,13 +1176,10 @@
               u3d(i,j,k)=u3d(i,j,k)+dt_dropsub*dpten(i,j,k,3)
               v3d(i,j,k)=v3d(i,j,k)+dt_dropsub*dpten(i,j,k,4)
               w3d(i,j,k)=w3d(i,j,k)+dt_dropsub*dpten(i,j,k,5)
-          
-	      !For Pi chamber DNS with periodic sidewalls, need a vapor sink
-	      !if (testcase.eq.16 .and. nbc.eq.1 .and. ebc.eq.1 .and. sbc.eq.1 .and. wbc.eq.1) then
-	      if (testcase.eq.16) then
-                 !q3d(i,j,k,nqv)=q3d(i,j,k,nqv)-dt_dropsub*7.8e-5  For H = 0.2
-                 q3d(i,j,k,nqv)=q3d(i,j,k,nqv)-dt_dropsub*6.2e-6
-	      end if
+
+              if (vapor_sink_rate.gt.0.0) then
+                 q3d(i,j,k,nqv)=q3d(i,j,k,nqv)-dt_dropsub*vapor_sink_rate
+              endif
             enddo
             enddo
             enddo

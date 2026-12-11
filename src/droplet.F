@@ -10,7 +10,7 @@
             write_drop_traj,write_drop_snapshot_nc, &
             check_droplet_ownership,particle_seed,ngidx, &
             kohler_equil_radius,lognormal_droplet,bomex_lognormal_droplet, &
-            bomex_logspaced_droplet, &
+            bomex_logspaced_droplet,pi_chamber_aerosol, &
             ssgf_nbin,drop_inject_bin_owed,drop_inject_sample_count, &
             aerosol_kappa_background
 
@@ -832,7 +832,7 @@
 
     !For Pi chamber, this is often scaled to some other value
     if (testcase.eq.16) then
-       part_grav3 = -2.3122
+       part_grav3 = pi_chamber%particle_gravity
     end if
 
 
@@ -7781,6 +7781,20 @@
 
       end function kohler_equil_radius
 
+      subroutine pi_chamber_aerosol(wet_radius,solute_mass)
+      use constants, only : pi_chamber,rho_solute
+      use input, only : pi_dp
+      implicit none
+
+      double precision, intent(out) :: wet_radius
+      real, intent(out) :: solute_mass
+
+      ! Use the same 290 K as the startup and injection particle temperatures.
+      wet_radius = kohler_equil_radius(pi_chamber%aerosol_dry_radius, &
+                                      pi_chamber%aerosol_kappa,290.0d0,pi_chamber%aerosol_rh)
+      solute_mass = real((4.0d0/3.0d0)*pi_dp*rho_solute*pi_chamber%aerosol_dry_radius**3)
+      end subroutine pi_chamber_aerosol
+
       subroutine lognormal_droplet(rad_init,m_s,kappa_p,randomNumbers)
       !$acc routine seq
       use constants, only : rho_solute,pi
@@ -8126,6 +8140,7 @@
       subroutine droplet_scheduled_bin_source(testcase_in,bin_source_rate)
 
       use input, only : dx,dy,nx,ny,drop_mult
+      use constants, only : pi_chamber
       implicit none
 
       integer, intent(in) :: testcase_in
@@ -8143,7 +8158,7 @@
             bin_source_rate(i) = domain_area*bin_flux(i)/dble(drop_mult)
          end do
       elseif (testcase_in.eq.16) then
-         bin_source_rate(1) = 0.01d0*(1.0d0/60.0d0)*(10.0d0**6)*4.0d0
+         bin_source_rate(1) = pi_chamber%source_rate*(1.0d0/60.0d0)*(10.0d0**6)*4.0d0
       elseif (testcase_in.eq.17) then
          call build_monahan_aerosol_distribution(bin_flux)
          domain_area = dble(dx)*dble(nx)*dble(dy)*dble(ny)
@@ -8802,7 +8817,9 @@
       type(randomNumberSequence) :: randomNumbers
 
       real :: xrange,yrange,zrange
-      real :: salinity
+      logical :: use_dry_radius
+      double precision :: aerosol_wet_radius
+      real :: aerosol_solute_mass,aerosol_kappa
       
       integer :: j,ierr
 
@@ -8846,10 +8863,20 @@
 
          bin_inserted(:) = total_bin_reintro(:)
 
+         use_dry_radius = pi_chamber%aerosol_dry_radius.gt.0.0d0
+         aerosol_wet_radius = 0.0d0
+         aerosol_solute_mass = 0.0
+         aerosol_kappa = real(kappa_s)
+         if (use_dry_radius) then
+            call pi_chamber_aerosol(aerosol_wet_radius,aerosol_solute_mass)
+            aerosol_kappa = real(pi_chamber%aerosol_kappa)
+         endif
+
          !$acc data create(randomNumbers,randomNumbers%state)
          !$acc update device(ngidx)
          !$acc parallel loop gang vector default(present) reduction(+:mass_injected,eng_injected,m1_injected,m2_injected) &
-         !$acc private(randomNumbers,local_seed,ihist,idryhist,rad10_tmp,dry_rad10_tmp)
+         !$acc firstprivate(use_dry_radius,aerosol_wet_radius,aerosol_solute_mass,aerosol_kappa) &
+         !$acc private(randomNumbers,local_seed,ihist,idryhist,rad_init,rad10_tmp,dry_rad10_tmp)
          do j=1,my_reintro
             np=nparcelsLocalActive+j
             if (random_droplets) then
@@ -8881,15 +8908,19 @@
             pdata(np,prvsgs) = 0.0
             pdata(np,prwsgs) = 0.0
             pdata(np,prsigsgs) = 0.0
+            if (use_dry_radius) rad_init = aerosol_wet_radius
             pdata(np,prrp) = rad_init
             pdata(np,prrp0) = rad_init
-            salinity = 0.066
-            pdata(np,prms) = salinity*rhow*4.0/3.0*pi*pdata(np,prrp)**3
+            if (use_dry_radius) then
+               pdata(np,prms) = aerosol_solute_mass
+            else
+               pdata(np,prms) = 0.066*rhow*4.0/3.0*pi*pdata(np,prrp)**3
+            endif
             ! Testcase 16: A = salt, B unused. PI chamber source is pure A.
             pdata(np,prncoll) = 0.0  ! Fresh source particle: no ancestral collisions
             pdata(np,prpop) = pop_a
             pdata(np,prfracb) = 0.0
-            pdata(np,prkap) = kappa_s
+            pdata(np,prkap) = aerosol_kappa
             pdata(np,prtp) = 290.0  
             pdata(np,prmult) = drop_mult
             pdata(np,pract) = 1.0

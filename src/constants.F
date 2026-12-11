@@ -11,6 +11,17 @@
     double precision :: rhow_dp,cp_dp,cpl_dp,mw,surften,ru,lv1_dp,lv2_dp, &
                         kappa_s,rho_solute
 
+    type :: pi_chamber_options
+      real :: surface_pressure = 83230.0  ! Pa
+      real :: particle_gravity = -2.3122  ! m/s^2, vertical acceleration
+      real :: vapor_sink = 6.2e-6         ! kg/kg/s
+      double precision :: source_rate = 0.01d0  ! cm^-3 min^-1
+      double precision :: aerosol_dry_radius = 0.0d0  ! m, zero selects benchmark initialization
+      double precision :: aerosol_kappa = 0.0d0
+      double precision :: aerosol_rh = 0.0d0
+    end type pi_chamber_options
+    type(pi_chamber_options) :: pi_chamber
+
     !$acc declare create (ru,mw,surften,rhow,rhow_dp,kappa_s,rho_solute, &
     !$acc                 lv1,lv1_dp,lv2,lv2_dp,cpl,cpl_dp,cp,cp_dp,eps, &
     !$acc                 p00,rp00)
@@ -103,10 +114,10 @@
 
     !ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
-      subroutine set_constants( testcase )
+      subroutine set_constants( testcase, pi_config )
       implicit none
 
-      integer, intent(in) :: testcase
+      integer, intent(in) :: testcase,pi_config
 
       p00 = p00_default
       if( testcase.eq.17 ) p00 = 101700.0
@@ -144,6 +155,17 @@
 
 	! Pi chamber DNS
         g      = 0.545
+        pi_chamber = pi_chamber_options()
+        if( pi_config.eq.1 )then
+          g = 9.81
+          pi_chamber%surface_pressure = p00
+          pi_chamber%particle_gravity = -sqrt(9.81*g)
+          pi_chamber%vapor_sink = 0.0
+          pi_chamber%source_rate = 0.1d0
+          pi_chamber%aerosol_dry_radius = 70.0d-9
+          pi_chamber%aerosol_kappa = 1.28d0
+          pi_chamber%aerosol_rh = 0.95d0
+        endif
         rd     = 287.04
         cp     = 1005.7
         cp_dp  = 1005.7d0
