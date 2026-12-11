@@ -203,6 +203,8 @@ ifeq (${USE_MPI_L},true)
     DM           += -DMPI
     #override FC  = mpif90
     override FC  = mpiifort -fc=ifx -fno-lto
+    OPTS         += -g -O2 -march=core-avx2 -assume byterecl -fp-model precise -ftz -init=snan,arrays -traceback -no-fma 
+    CPP          += cpp -C -P -traditional -Wno-invalid-pp-token -ffreestanding
 endif
 
 $(info $$DEBUG_L is [${DEBUG_L}])
