@@ -8791,7 +8791,7 @@
                         prpop,prfracb,prncoll, &
                         prmult,prt,prrho,prprs,prqv,prpidx,prprocidx,nparcelsLocalActive,numprocs,nparcelsMax, &
                         time_phys_H2D,time_phys_D2H,time_droplet,timestats,mytime, &
-                        drop_mult,tsk0,pi_sp,myid,nx,ny,nz,dx,dy,dz
+                        drop_mult,tsk0,pi_sp,myid,nx,ny,maxz,dx,dy
       use constants
       use MersenneTwister_mod
 #ifdef MPI
@@ -8831,7 +8831,7 @@
       !Now that my_reintro has been calculated, reset to the LOCAL area for initializing droplet location
       xrange = xf(ni+1)-xf(1)
       yrange = yf(nj+1)-yf(1)
-      zrange = nz*dz/2.0
+      zrange = 0.5*maxz
 
       total_reintro_actual = sum(total_bin_reintro)
 
