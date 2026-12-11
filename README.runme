@@ -1,0 +1,123 @@
+# CM1LP
+
+CM1LP is the RichterLab version of **Cloud Model 1 (CM1)**. CM1 is a numerical
+model for idealized studies of the atmosphere, used to simulate clouds and
+storms. CM1LP adds Lagrangian particles: moving particles that stand for droplets
+such as rain, cloud droplets or spray. The model is written in Fortran and runs
+in parallel with MPI.
+
+The original CM1 is available at <https://www2.mmm.ucar.edu/people/bryan/cm1/>.
+
+This README covers a scriptthat build the model and runs it through `mpirun`. Ideally, this would
+be executed on a compute node, as login nodes might fail at runtime.
+
+| File              | What it does                                                                 |
+|-------------------|------------------------------------------------------------------------------|
+| `runme.sh`        | Main entry point. Reads the run options, builds `bin/cm1.exe` if needed, makes a timestamped run directory and calls `mpirun`. |
+
+---
+
+## Requirements
+
+- A cluster with **environment modules** providing `intelmpi`, `intel`,
+  `netcdf` and `cuda`
+- The Intel MPI Fortran compiler wrapper **`mpiifx`**
+
+## Expected directory layout
+
+Run `runme.sh` from the top-level CM1LP directory. It expects:
+
+```
+CM1LP/
+├── runme.sh
+├── namelist.tmpl      # namelist template with @placeholders (see below)
+├── src/               # CM1LP Fortran source and Makefile
+└── bin/               # build output: cm1.exe and onefile.F
+```
+
+---
+
+## Quick start
+
+```bash
+# Show all options
+./runme.sh --help
+
+# 256 x 256 x 256 grid, drop multiplier 50, run to t = 3600 s,
+# one job each at 16, 32, 64 and 128 MPI ranks
+./runme.sh -g 256 -d 50 -t 3600.0 
+
+# 256 x 256 x 64 grid
+./runme.sh -g 256 --nz 64
+```
+
+With no arguments, `runme.sh` prints the help and exits.
+
+## Options
+
+| Option                     | Description                                                   | Default |
+|----------------------------|---------------------------------------------------------------|---------|
+| `-t`, `--time_max VALUE`   | Maximum simulation time (`timax`)                             | `200.0` |
+| `-g`, `--grid_dimension N` | Sets `nx`, `ny` and `nz` together                             | `128`   |
+| `--nx N`                   | Grid size in x; overrides `-g`                                | from `-g` |
+| `--ny N`                   | Grid size in y; overrides `-g`                                | from `-g` |
+| `--nz N`                   | Grid size in z; overrides `-g`                                | from `-g` |
+| `-p`, `--ppnodes N`        | Post-processing nodes                                         | `1`     |
+| `-d`, `--dropmult VALUE`   | Droplet multiplicity                                          | `100`   |
+| `-h`, `--help`             | Show the help message and exit                                |         |
+
+`--nx`, `--ny` and `--nz` take priority over `-g` in whatever order you give
+them. `-t` and `-d` must be numbers. The grid sizes, `-p` and each value in `-n`
+must be positive integers. 
+---
+
+## What `runme.sh` does
+
+1. **Parses the options** and fills in `nx`/`ny`/`nz` from `-g` where they
+   weren't set on their own.
+2. **Loads the modules** (`module purge`, then `intelmpi`, `cuda`, `intel`,
+   `netcdf`).
+3. **Builds CM1LP only if `bin/cm1.exe` doesn't exist.** It runs
+   `make clean` and then `make -j 8 FC=mpiifx USE_MPI=true USE_NETCDF=true` in
+   `src/`.
+4. **Creates `run/YYYY-MM-DD_HH-MM-SS/`**, named after the time the script
+   started. It copies `run/cm1.exe`, `run/onefile.F` and `namelist.tmpl` into
+   that directory and moves into it.
+5. **Writes `params.txt`** with the start time, the exact command, the host and
+   every parameter value, including any you left at their defaults.
+
+## Output layout
+
+After `./runme.sh -g 128 ...`:
+
+```
+run/
+└── 2026-12-10_17-58-20/
+    ├── params.txt                       # parameters for this whole batch
+    ├── cm1.exe
+    ├── namelist.input
+    └── ...                      # CM1 output
+```
+
+---
+
+## Namelist template
+
+`namelist.tmpl` is a normal CM1 `namelist.input` with placeholders where the
+run parameters go. `subgenerator.py` replaces these placeholders:
+
+| Placeholder  | Replaced with      |
+|--------------|--------------------|
+| `@timax`     | `--time_max`       |
+| `@nx`        | `--nx`             |
+| `@ny`        | `--ny`             |
+| `@nz`        | `--nz`             |
+| `@ppnode`    | `--ppnodes`        |
+| `@drop_mult` | `--drop_mult`      |
+
+If one of these placeholders isn't in the template, the script prints a
+warning. If any upper-case `@PLACEHOLDER` is still left after the replacements,
+it stops.
+
+Numbers go into the namelist exactly as you typed them, so `-t 3600.0` gives
+`3600.0`, not `3600`.
