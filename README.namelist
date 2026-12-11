@@ -204,6 +204,11 @@
            - Changes droplet injection scheme, gravitation acceleration, vapor sink
 
 
+ pi_config - Pi Chamber configuration selector in &param2.
+             0 = pi_verify benchmark (default)
+             1 = project configuration (requires testcase=16 and axisymm=0)
+             Both values currently use the pi_verify physics settings.
+
  adapt_dt - Use adaptive timestep?  (0=no, 1=yes)
             Model automatically adjusts timestep to maintain stability.
         NOTE: - a reasonable value must still be assigned to dtl (above),

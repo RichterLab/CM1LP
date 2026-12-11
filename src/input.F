@@ -164,6 +164,7 @@
               nutk,nvtk,nwtk
 
       integer :: ifields = 0  ! Initialize Eulerian fields without a full restart.
+      integer :: pi_config = 0  ! Pi Chamber preset selector.
       integer(i8) :: nparcelsInit,nparcelsMax,nparcelsRest,nparcelsLocal, &
                      nparcelsLocalActive
       integer :: drop_sgs_opt = 0
@@ -309,7 +310,7 @@
       namelist /param1/ dx,dy,dz,dtl,timax,run_time,                    &
                         tapfrq,rstfrq,statfrq,prclfrq
       namelist /param2/                                                 &
-          cm1setup,testcase,adapt_dt,irst,ifields,rstnum,iconly,        &
+          cm1setup,testcase,pi_config,adapt_dt,irst,ifields,rstnum,iconly, &
           hadvordrs,vadvordrs,hadvordrv,vadvordrv,                      &
           advwenos,advwenov,weno_order,                                 &
           apmasscon,idiff,mdiff,difforder,imoist,                       &

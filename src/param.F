@@ -241,6 +241,7 @@
 
       call bcast_int(cm1setup)
       call bcast_int(testcase)
+      call bcast_int(pi_config)
       call bcast_int(adapt_dt)
       call bcast_int(irst)
       call bcast_int(ifields)
@@ -595,6 +596,15 @@
 
 !-----------------------------------------------------------------------
 !  Set constants:
+
+      if( pi_config.lt.0 .or. pi_config.gt.1 )then
+        if(dowr) write(outfile,*) 'ERROR: pi_config in param2 must be 0 or 1; got ',pi_config
+        call stopcm1
+      endif
+      if( pi_config.ne.0 .and. (testcase.ne.16 .or. axisymm.gt.0) )then
+        if(dowr) write(outfile,*) 'ERROR: pi_config=1 requires testcase=16 and axisymm=0'
+        call stopcm1
+      endif
 
       call set_constants( testcase )
 
@@ -2749,6 +2759,7 @@
       if(dowr) write(outfile,*)
       if(dowr) write(outfile,*) 'cm1setup  =',cm1setup
       if(dowr) write(outfile,*) 'testcase  =',testcase
+      if(dowr .and. testcase.eq.16) write(outfile,*) 'pi_config =',pi_config
       if(dowr) write(outfile,*) 'adapt_dt  =',adapt_dt
       if(dowr) write(outfile,*) 'irst      =',irst
       if(dowr) write(outfile,*) 'ifields   =',ifields
