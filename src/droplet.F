@@ -7,7 +7,8 @@
             droplet_coalescence_driver,project_droplet_qc_effc, &
             droplet_diag,initialize_droplet_histograms, &
             report_droplet_solver_diagnostics, &
-            write_drop_traj,write_drop_snapshot_nc, &
+            init_drop_traj,write_drop_traj,close_drop_traj,write_drop_snapshot_nc, &
+            drop_traj_elapse_tol, &
             check_droplet_ownership,particle_seed,ngidx, &
             kohler_equil_radius,lognormal_droplet,bomex_lognormal_droplet, &
             bomex_logspaced_droplet,pi_chamber_aerosol, &
@@ -348,6 +349,24 @@
   integer :: particle_seed
 
   integer :: ngidx  !Each MPI rank will keep a "global" particle index counter which increases for every new particle created on this rank
+
+  real, parameter :: drop_traj_elapse_tol = 1.0e-6
+#ifdef NETCDF
+  character(len=*), parameter :: traj_filename = 'cm1out_trajectories.nc'
+  integer, parameter :: traj_chunk = 65536, traj_num_fields = 15
+  character(len=24), parameter :: traj_fields(traj_num_fields) = [character(len=24) :: &
+    'x','y','z','vpx','vpy','vpz','radius','particle_temperature','solute_mass', &
+    'multiplicity','air_temperature','air_qv','population','fraction_b','ancestral_collisions']
+  character(len=10), parameter :: traj_units(traj_num_fields) = [character(len=10) :: &
+    'm','m','m','m s-1','m s-1','m s-1','m','K','kg','1','K','kg kg-1','1','1','1']
+  integer :: traj_ncid = -1, traj_count = 0, traj_obs_count = 0
+  integer :: traj_time_var, traj_index_var, traj_id_var, traj_particle_var, traj_rank_var
+  integer :: traj_complete_var
+  integer :: traj_field_vars(traj_num_fields)
+  double precision :: traj_last_time = -huge(0.0d0)
+  integer(selected_int_kind(12)), allocatable :: traj_keys(:)
+  integer, allocatable :: traj_rows(:)
+#endif
 
   double precision :: bomex_bin_weight(nbins) = 0.0d0
   double precision :: bomex_total_weight = 0.0d0
@@ -6873,25 +6892,34 @@
       end subroutine write_drop_snapshot_nc
 
 
-      subroutine write_drop_traj(nstep,mtime,pdata)
-      use input, only : myid,nparcelsLocal,npvals,nparcelsLocalActive,prpidx,prprocidx,prx,pry,prz,prvpx,prvpy,prvpz,prrp,prtp,prms,prmult,prt,prqv, &
-                        prpop,prfracb,prncoll,drop_traj_stride,drop_traj_start,drop_traj_end
+      subroutine init_drop_traj(mtime,restarted,restored_particles,pdata)
+      use input, only : myid,numprocs,cm1version,drop_traj_stride,drop_traj_start,drop_traj_end, &
+                        nparcelsLocal,nparcelsLocalActive,npvals,prpidx,prprocidx
+      use constants, only : i8
+#ifdef NETCDF
+      use netcdf
+      use writeout_nc_module, only : disp_err
+#ifdef MPI
+      use mpi
+#endif
+#endif
       implicit none
 
-      integer, intent(in) :: nstep
-      real, intent(in) :: mtime
-      real, intent(in), dimension(nparcelsLocal,npvals) :: pdata
-      integer, parameter :: num_traj_vars = 18
-      real, allocatable :: compacted(:,:)
-      integer :: np,pcount,idx,nselected,pidx,procidx
-      integer :: funit,alloc_status
-      logical :: exist
-      character*180 :: fname
-      character*4 :: myid_char
+      double precision, intent(in) :: mtime
+      logical, intent(in) :: restarted,restored_particles
+      real, intent(in) :: pdata(nparcelsLocal,npvals)
+#ifdef NETCDF
+      integer :: obs_dim,trajectory_dim,i,real_type,first,nchunk,slot,version,complete_obs_count
+      integer :: last_ids(numprocs),file_ids(numprocs),unrestored
+      integer :: ids(2,traj_chunk)
+      integer(i8) :: np,key
+      integer :: pid,rank
+      logical :: exists,append
+#ifdef MPI
+      integer :: ierr
+#endif
+#endif
 
-      ! The trajectory sample is stable across MPI migration because both
-      ! values used by the hash identify the process on which the particle
-      ! was created, not the process that currently owns it.
       if( drop_traj_stride.lt.1 )then
          if( myid.eq.0 ) print *, 'ERROR: drop_traj_stride must be at least 1'
          call stopcm1
@@ -6900,24 +6928,169 @@
          if( myid.eq.0 ) print *, 'ERROR: drop_traj_end precedes drop_traj_start'
          call stopcm1
       endif
+#ifdef NETCDF
+      file_ids = -1
+      if( myid.eq.0 )then
+         inquire(file=traj_filename,exist=exists)
+         append = restarted .and. exists
+         if( append )then
+            call disp_err(nf90_open(traj_filename,nf90_write,traj_ncid),.true.)
+            call disp_err(nf90_get_att(traj_ncid,nf90_global,'trajectory_format_version',version),.true.)
+            if( version.ne.1 )then
+               print *, 'Unsupported trajectory format in ',traj_filename
+               call stopcm1
+            endif
+            call disp_err(nf90_inq_dimid(traj_ncid,'obs',obs_dim),.true.)
+            call disp_err(nf90_inq_dimid(traj_ncid,'trajectory',trajectory_dim),.true.)
+            call disp_err(nf90_inquire_dimension(traj_ncid,obs_dim,len=traj_obs_count),.true.)
+            call disp_err(nf90_inquire_dimension(traj_ncid,trajectory_dim,len=traj_count),.true.)
+            call disp_err(nf90_inq_varid(traj_ncid,'complete_observation_count',traj_complete_var),.true.)
+            call disp_err(nf90_get_var(traj_ncid,traj_complete_var,complete_obs_count),.true.)
+            if( complete_obs_count.ne.traj_obs_count .or. traj_count.gt.traj_obs_count )then
+               print *, 'Incomplete trajectory output in ',traj_filename,'. Move it aside before restarting.'
+               call stopcm1
+            endif
+            call disp_err(nf90_inq_varid(traj_ncid,'time',traj_time_var),.true.)
+            call disp_err(nf90_inq_varid(traj_ncid,'trajectory_index',traj_index_var),.true.)
+            call disp_err(nf90_inq_varid(traj_ncid,'trajectory_id',traj_id_var),.true.)
+            call disp_err(nf90_inq_varid(traj_ncid,'particle_id',traj_particle_var),.true.)
+            call disp_err(nf90_inq_varid(traj_ncid,'creation_rank',traj_rank_var),.true.)
+            do i=1,traj_num_fields
+               call disp_err(nf90_inq_varid(traj_ncid,trim(traj_fields(i)),traj_field_vars(i)),.true.)
+            enddo
+            if( traj_obs_count.gt.0 )then
+               call disp_err(nf90_get_var(traj_ncid,traj_time_var,traj_last_time,start=(/traj_obs_count/)),.true.)
+               if( traj_last_time.gt.mtime )then
+                  print *, traj_filename,' extends past the restart time. Move it aside before restarting.'
+                  call stopcm1
+               endif
+            endif
 
-      ! Set up the per-rank file before applying the time window so nstep=1
-      ! still clears trajectory files left by an earlier run.
-      funit = 17
-      write(myid_char,'(i4.4)') myid
-      fname = trim(adjustl("./particle_traj/"//myid_char//".dat"))
-
-      if( mtime.lt.drop_traj_start .or. &
-          (drop_traj_end.ge.0.0 .and. mtime.gt.drop_traj_end) )then
-         if( nstep.eq.1 )then
-            open(unit=funit,file=fname,access="stream",form="unformatted",status="replace")
-            close(funit)
+            call reserve_trajectory_rows(traj_count)
+            do first=1,traj_count,traj_chunk
+               nchunk = min(traj_chunk,traj_count-first+1)
+               call disp_err(nf90_get_var(traj_ncid,traj_particle_var,ids(1,1:nchunk),start=(/first/)),.true.)
+               call disp_err(nf90_get_var(traj_ncid,traj_rank_var,ids(2,1:nchunk),start=(/first/)),.true.)
+               do i=1,nchunk
+                  pid = ids(1,i)
+                  rank = ids(2,i)
+                  key = trajectory_key(pid,rank)
+                  slot = trajectory_slot(key,traj_keys,traj_rows)
+                  if( traj_rows(slot).ne.0 )then
+                     print *, 'Duplicate trajectory identity in ',traj_filename
+                     call stopcm1
+                  endif
+                  traj_keys(slot) = key
+                  traj_rows(slot) = first+i-1
+                  if( rank.lt.numprocs ) file_ids(rank+1) = max(file_ids(rank+1),pid)
+               enddo
+            enddo
+         else
+            call disp_err(nf90_create(traj_filename,nf90_netcdf4,traj_ncid),.true.)
+            call disp_err(nf90_def_dim(traj_ncid,'obs',nf90_unlimited,obs_dim),.true.)
+            call disp_err(nf90_def_dim(traj_ncid,'trajectory',nf90_unlimited,trajectory_dim),.true.)
+            call disp_err(nf90_def_var(traj_ncid,'complete_observation_count',nf90_int,varid=traj_complete_var),.true.)
+            call disp_err(nf90_def_var(traj_ncid,'time',nf90_double,(/obs_dim/),traj_time_var),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_time_var,'units','s'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_time_var,'long_name','Simulation time since model start'),.true.)
+            call disp_err(nf90_def_var(traj_ncid,'trajectory_index',nf90_int,(/obs_dim/),traj_index_var),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_index_var,'instance_dimension','trajectory'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_index_var,'long_name','Zero-based index into trajectory'),.true.)
+            call disp_err(nf90_def_var(traj_ncid,'trajectory_id',nf90_int,(/trajectory_dim/),traj_id_var),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_id_var,'cf_role','trajectory_id'),.true.)
+            call disp_err(nf90_def_var(traj_ncid,'particle_id',nf90_int,(/trajectory_dim/),traj_particle_var),.true.)
+            call disp_err(nf90_def_var(traj_ncid,'creation_rank',nf90_int,(/trajectory_dim/),traj_rank_var),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_particle_var,'long_name','Particle ID on its creation rank'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_rank_var,'long_name','MPI rank that created the particle'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,nf90_global,'CM1_version',trim(cm1version)),.true.)
+            call disp_err(nf90_put_att(traj_ncid,nf90_global,'trajectory_format_version',1),.true.)
+            call disp_err(nf90_put_att(traj_ncid,nf90_global,'featureType','trajectory'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,nf90_global,'state_note', &
+                 'Sampled active superdroplets before the main timestep particle update'),.true.)
+            real_type = nf90_float
+            if( precision(1.0).gt.6 ) real_type = nf90_double
+            do i=1,traj_num_fields
+               call disp_err(nf90_def_var(traj_ncid,trim(traj_fields(i)),real_type,(/obs_dim/),traj_field_vars(i)),.true.)
+               call disp_err(nf90_put_att(traj_ncid,traj_field_vars(i),'units',trim(traj_units(i))),.true.)
+               if( i.gt.3 ) &
+                  call disp_err(nf90_put_att(traj_ncid,traj_field_vars(i),'coordinates','time x y z'),.true.)
+            enddo
+            call disp_err(nf90_put_att(traj_ncid,traj_field_vars(3),'positive','up'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_field_vars(7),'long_name','Wet particle radius'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_field_vars(9),'long_name','Dry solute mass per particle'),.true.)
+            call disp_err(nf90_put_att(traj_ncid,traj_field_vars(10),'long_name','Physical particles represented'),.true.)
+            call disp_err(nf90_enddef(traj_ncid),.true.)
+            call disp_err(nf90_put_var(traj_ncid,traj_complete_var,0),.true.)
+            call disp_err(nf90_sync(traj_ncid),.true.)
          endif
-         return
       endif
 
-      ! First pass: count all locally owned particles in the deterministic
-      ! global sample.  This determines the exact temporary buffer size.
+      if( restarted )then
+         ! Avoid reusing an identity found in the file or held by any live
+         ! particle, including particles now owned by another rank.
+         last_ids = -1
+         do np=1,nparcelsLocalActive
+            rank = transfer(pdata(np,prprocidx),0)
+            pid = transfer(pdata(np,prpidx),0)
+            if( rank.ge.0 .and. rank.lt.numprocs ) last_ids(rank+1) = max(last_ids(rank+1),pid)
+         enddo
+         unrestored = merge(1,0,.not.restored_particles .and. nparcelsLocalActive.gt.0)
+#ifdef MPI
+         call MPI_ALLREDUCE(MPI_IN_PLACE,last_ids,numprocs,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,ierr)
+         call MPI_ALLREDUCE(MPI_IN_PLACE,unrestored,1,MPI_INTEGER,MPI_MAX,MPI_COMM_WORLD,ierr)
+         call MPI_BCAST(file_ids,numprocs,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+         call MPI_BCAST(traj_last_time,1,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+#endif
+         if( unrestored.ne.0 .and. any(file_ids.ge.0) )then
+            if( myid.eq.0 ) print *, 'Cannot append trajectories when active particles were initialized anew on restart.'
+            call stopcm1
+         endif
+         pid = max(last_ids(myid+1),file_ids(myid+1))
+         if( pid.eq.huge(pid) )then
+            print *, 'Particle IDs exhausted on rank ',myid
+            call stopcm1
+         endif
+         ngidx = max(ngidx,pid+1)
+      endif
+#else
+      if( myid.eq.0 ) print *, 'Droplet trajectories require a build with USE_NETCDF=true and netCDF-4'
+      call stopcm1
+#endif
+      end subroutine init_drop_traj
+
+      subroutine write_drop_traj(mtime,pdata)
+      use input, only : myid,numprocs,nparcelsLocal,npvals,nparcelsLocalActive,prpidx,prprocidx, &
+                        prx,pry,prz,prvpx,prvpy,prvpz,prrp,prtp,prms,prmult,prt,prqv,prpop,prfracb,prncoll, &
+                        drop_traj_stride,drop_traj_start,drop_traj_end
+#ifdef NETCDF
+      use constants, only : i8
+      use netcdf, only : nf90_put_var,nf90_sync
+      use writeout_nc_module, only : disp_err
+#ifdef MPI
+      use mpi
+#endif
+#endif
+      implicit none
+
+      double precision, intent(in) :: mtime
+      real, intent(in) :: pdata(nparcelsLocal,npvals)
+#ifdef NETCDF
+      real, allocatable :: values(:,:)
+      integer, allocatable :: ids(:,:)
+      integer :: nselected,pcount,pidx,procidx,idx,alloc_status,first,nchunk
+      integer(i8) :: np,offset
+      integer :: counts(numprocs)
+#ifdef MPI
+      integer, parameter :: trajectory_tag = 28642
+      integer :: rank,ierr,mpi_value_type
+      real, allocatable :: recv_values(:,:)
+      integer, allocatable :: recv_ids(:,:)
+#endif
+
+      if( real(mtime).lt.drop_traj_start .or. &
+          (drop_traj_end.ge.0.0 .and. real(mtime).gt.drop_traj_end) ) return
+      if( mtime.le.traj_last_time ) return
+
       nselected = 0
       !$acc data copy(nselected)
       !$acc parallel loop gang vector default(present) &
@@ -6925,26 +7098,20 @@
       do np=1,nparcelsLocalActive
          pidx = transfer(pdata(np,prpidx),0)
          procidx = transfer(pdata(np,prprocidx),0)
-         if( trajectory_is_selected(pidx,procidx,drop_traj_stride) )then
-            nselected = nselected+1
-         endif
+         if( trajectory_is_selected(pidx,procidx,drop_traj_stride) ) nselected = nselected+1
       enddo
       !$acc end parallel loop
       !$acc end data
 
       if( nselected.gt.0 )then
-         allocate(compacted(nselected,num_traj_vars),stat=alloc_status)
+         allocate(ids(2,nselected),values(traj_num_fields,nselected),stat=alloc_status)
          if( alloc_status.ne.0 )then
-            print *, 'ERROR: trajectory buffer allocation failed on rank ',myid, &
-                     ' for ',nselected,' particles'
+            print *, 'ERROR: trajectory buffer allocation failed on rank ',myid,' for ',nselected,' particles'
             call stopcm1
          endif
-
-         ! Second pass: compact only the 18 values written to the file.
          pcount = 0
-         !$acc data create(compacted) copy(pcount) copyin(mtime)
-         !$acc parallel loop gang vector default(present) &
-         !$acc private(idx,pidx,procidx)
+         !$acc data create(ids,values) copy(pcount)
+         !$acc parallel loop gang vector default(present) private(idx,pidx,procidx)
          do np=1,nparcelsLocalActive
             pidx = transfer(pdata(np,prpidx),0)
             procidx = transfer(pdata(np,prprocidx),0)
@@ -6954,64 +7121,217 @@
                idx = pcount
                !$acc end atomic
 
-               compacted(idx, 1) = real(pidx)
-               compacted(idx, 2) = real(procidx)
-               compacted(idx, 3) = mtime
-               compacted(idx, 4) = pdata(np,prx)
-               compacted(idx, 5) = pdata(np,pry)
-               compacted(idx, 6) = pdata(np,prz)
-               compacted(idx, 7) = pdata(np,prvpx)
-               compacted(idx, 8) = pdata(np,prvpy)
-               compacted(idx, 9) = pdata(np,prvpz)
-               compacted(idx,10) = pdata(np,prrp)
-               compacted(idx,11) = pdata(np,prtp)
-               compacted(idx,12) = pdata(np,prms)
-               compacted(idx,13) = pdata(np,prmult)
-               compacted(idx,14) = pdata(np,prt)
-               compacted(idx,15) = pdata(np,prqv)
-               compacted(idx,16) = pdata(np,prpop)
-               compacted(idx,17) = pdata(np,prfracb)
-               compacted(idx,18) = pdata(np,prncoll)
+               ids(1,idx) = pidx
+               ids(2,idx) = procidx
+               values( 1,idx) = pdata(np,prx)
+               values( 2,idx) = pdata(np,pry)
+               values( 3,idx) = pdata(np,prz)
+               values( 4,idx) = pdata(np,prvpx)
+               values( 5,idx) = pdata(np,prvpy)
+               values( 6,idx) = pdata(np,prvpz)
+               values( 7,idx) = pdata(np,prrp)
+               values( 8,idx) = pdata(np,prtp)
+               values( 9,idx) = pdata(np,prms)
+               values(10,idx) = pdata(np,prmult)
+               values(11,idx) = pdata(np,prt)
+               values(12,idx) = pdata(np,prqv)
+               values(13,idx) = pdata(np,prpop)
+               values(14,idx) = pdata(np,prfracb)
+               values(15,idx) = pdata(np,prncoll)
             endif
          enddo
          !$acc end parallel loop
-         !$acc update host(compacted,pcount)
+         !$acc update host(ids,values)
          !$acc end data
-
          if( pcount.ne.nselected )then
-            print *, 'ERROR: trajectory count mismatch on rank ',myid, &
-                     ': counted ',nselected,' but packed ',pcount
+            print *, 'ERROR: trajectory count mismatch on rank ',myid,': counted ',nselected,' but packed ',pcount
             call stopcm1
          endif
-      else
-         pcount = 0
       endif
 
-      if (nstep.eq.1) then  !If you are on the first time step of a run, just overwrite
-         open(unit=funit,file=fname,access="stream",form="unformatted",status="replace")
+#ifdef MPI
+      call MPI_GATHER(nselected,1,MPI_INTEGER,counts,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+      call MPI_TYPE_MATCH_SIZE(MPI_TYPECLASS_REAL,storage_size(1.0)/8,mpi_value_type,ierr)
+      if( ierr.ne.MPI_SUCCESS ) call stopcm1
+#else
+      counts(1) = nselected
+#endif
+      if( myid.eq.0 )then
+         if( sum(int(counts,i8)).gt.int(huge(traj_obs_count),i8)-traj_obs_count )then
+            print *, 'Too many records for netCDF Fortran indices in ',traj_filename
+            call stopcm1
+         endif
+         do offset=1_i8,int(nselected,i8),int(traj_chunk,i8)
+            first = int(offset)
+            nchunk = min(traj_chunk,nselected-first+1)
+            call append_trajectory_batch(mtime,nchunk,ids(:,first:first+(nchunk-1)),values(:,first:first+(nchunk-1)))
+         enddo
+#ifdef MPI
+         if( maxval(counts(2:)).gt.0 )then
+            allocate(recv_ids(2,traj_chunk),recv_values(traj_num_fields,traj_chunk))
+            do rank=1,numprocs-1
+               do offset=1_i8,int(counts(rank+1),i8),int(traj_chunk,i8)
+                  first = int(offset)
+                  nchunk = min(traj_chunk,counts(rank+1)-first+1)
+                  call MPI_RECV(recv_ids,2*nchunk,MPI_INTEGER,rank,trajectory_tag,MPI_COMM_WORLD,MPI_STATUS_IGNORE,ierr)
+                  call MPI_RECV(recv_values,traj_num_fields*nchunk,mpi_value_type,rank,trajectory_tag, &
+                                MPI_COMM_WORLD,MPI_STATUS_IGNORE,ierr)
+                  call append_trajectory_batch(mtime,nchunk,recv_ids(:,1:nchunk),recv_values(:,1:nchunk))
+               enddo
+            enddo
+         endif
+#endif
+         if( any(counts.gt.0) )then
+            call disp_err(nf90_put_var(traj_ncid,traj_complete_var,traj_obs_count),.true.)
+            call disp_err(nf90_sync(traj_ncid),.true.)
+         endif
+#ifdef MPI
       else
-         inquire(file=fname,exist=exist)
-         if (exist) then
-            !File exists and you are NOT on first step, then append
-            open(unit=funit,file=fname,access="stream",form="unformatted",status="old",position="append")
-         else 
-            !File doesn't exist, you're NOT on first step, but want to start trajectories
-            open(unit=funit,file=fname,access="stream",form="unformatted",status="new")
-          end if
-      end if
-
-
-      do np=1,pcount
-        write(funit) compacted(np,1:num_traj_vars)
-      end do
-      
-      close(funit)
-
-      if( allocated(compacted) ) deallocate(compacted)
-
-
-
+         do offset=1_i8,int(nselected,i8),int(traj_chunk,i8)
+            first = int(offset)
+            nchunk = min(traj_chunk,nselected-first+1)
+            call MPI_SEND(ids(:,first:first+(nchunk-1)),2*nchunk,MPI_INTEGER,0,trajectory_tag,MPI_COMM_WORLD,ierr)
+            call MPI_SEND(values(:,first:first+(nchunk-1)),traj_num_fields*nchunk,mpi_value_type,0,trajectory_tag, &
+                          MPI_COMM_WORLD,ierr)
+         enddo
+#endif
+      endif
+      traj_last_time = mtime
+#endif
       end subroutine write_drop_traj
+
+      subroutine close_drop_traj()
+#ifdef NETCDF
+      use netcdf, only : nf90_close
+      use writeout_nc_module, only : disp_err
+#endif
+      implicit none
+
+#ifdef NETCDF
+      if( traj_ncid.ge.0 )then
+         call disp_err(nf90_close(traj_ncid),.true.)
+         traj_ncid = -1
+      endif
+      if( allocated(traj_rows) ) deallocate(traj_rows,traj_keys)
+#endif
+      end subroutine close_drop_traj
+
+#ifdef NETCDF
+      subroutine append_trajectory_batch(mtime,n,ids,values)
+      use constants, only : i8
+      use netcdf, only : nf90_put_var
+      use writeout_nc_module, only : disp_err
+      implicit none
+
+      double precision, intent(in) :: mtime
+      integer, intent(in) :: n,ids(2,n)
+      real, intent(in) :: values(traj_num_fields,n)
+      integer :: i,slot,old_count,new_count,first
+      integer :: indices(n),new_ids(2,n),new_rows(n)
+      integer(i8) :: key
+
+      old_count = traj_count
+      call reserve_trajectory_rows(traj_count+n)
+      do i=1,n
+         key = trajectory_key(ids(1,i),ids(2,i))
+         slot = trajectory_slot(key,traj_keys,traj_rows)
+         if( traj_rows(slot).eq.0 )then
+            traj_count = traj_count+1
+            traj_keys(slot) = key
+            traj_rows(slot) = traj_count
+            new_ids(:,traj_count-old_count) = ids(:,i)
+            new_rows(traj_count-old_count) = traj_count
+         endif
+         indices(i) = traj_rows(slot)-1
+      enddo
+
+      new_count = traj_count-old_count
+      if( new_count.gt.0 )then
+         first = old_count+1
+         call disp_err(nf90_put_var(traj_ncid,traj_id_var,new_rows(1:new_count),start=(/first/)),.true.)
+         call disp_err(nf90_put_var(traj_ncid,traj_particle_var,new_ids(1,1:new_count),start=(/first/)),.true.)
+         call disp_err(nf90_put_var(traj_ncid,traj_rank_var,new_ids(2,1:new_count),start=(/first/)),.true.)
+      endif
+
+      first = traj_obs_count+1
+      call disp_err(nf90_put_var(traj_ncid,traj_index_var,indices,start=(/first/)),.true.)
+      do i=1,traj_num_fields
+         call disp_err(nf90_put_var(traj_ncid,traj_field_vars(i),values(i,:),start=(/first/)),.true.)
+      enddo
+      call disp_err(nf90_put_var(traj_ncid,traj_time_var,spread(mtime,1,n),start=(/first/)),.true.)
+      traj_obs_count = traj_obs_count+n
+      end subroutine append_trajectory_batch
+
+      subroutine reserve_trajectory_rows(required)
+      use constants, only : i8
+      implicit none
+
+      integer, intent(in) :: required
+      integer(i8), allocatable :: new_keys(:)
+      integer, allocatable :: new_rows(:)
+      integer :: capacity,i,slot,alloc_status
+
+      capacity = 1024
+      if( allocated(traj_rows) )then
+         capacity = size(traj_rows)
+         if( required.le.capacity/2 ) return
+      endif
+      do while( required.gt.capacity/2 )
+         if( capacity.gt.huge(capacity)/2 )then
+            print *, 'Too many distinct particle trajectories in ',traj_filename
+            call stopcm1
+         endif
+         capacity = 2*capacity
+      enddo
+      allocate(new_keys(capacity),new_rows(capacity),stat=alloc_status)
+      if( alloc_status.ne.0 )then
+         print *, 'Cannot allocate trajectory lookup for ',required,' particles'
+         call stopcm1
+      endif
+      new_rows = 0
+      if( allocated(traj_rows) )then
+         do i=1,size(traj_rows)
+            if( traj_rows(i).eq.0 ) cycle
+            slot = trajectory_slot(traj_keys(i),new_keys,new_rows)
+            new_keys(slot) = traj_keys(i)
+            new_rows(slot) = traj_rows(i)
+         enddo
+      endif
+      call move_alloc(new_keys,traj_keys)
+      call move_alloc(new_rows,traj_rows)
+      end subroutine reserve_trajectory_rows
+
+      function trajectory_key(pid,rank) result(key)
+      use constants, only : i8
+      implicit none
+
+      integer, intent(in) :: pid,rank
+      integer(i8) :: key
+
+      if( pid.lt.0 .or. rank.lt.0 )then
+         print *, 'Invalid trajectory identity: particle_id=',pid,' creation_rank=',rank
+         call stopcm1
+      endif
+      key = ior(ishft(int(rank,i8),32),int(pid,i8))
+      end function trajectory_key
+
+      integer function trajectory_slot(key,keys,rows) result(slot)
+      use constants, only : i8
+      implicit none
+
+      integer(i8), intent(in) :: key,keys(:)
+      integer, intent(in) :: rows(:)
+      integer(i8) :: hash
+
+      hash = ieor(modulo(key,4294967296_i8)*1000003_i8,ishft(key,-32)*347011_i8)
+      hash = ieor(hash,ishft(hash,-23))
+      slot = int(modulo(hash,int(size(rows),i8)))+1
+      do while( rows(slot).ne.0 )
+         if( keys(slot).eq.key ) exit
+         slot = 1+mod(slot,size(rows))
+      enddo
+      end function trajectory_slot
+#endif
 
       logical function trajectory_is_selected(pidx,procidx,stride) result(selected)
       !$acc routine seq

@@ -1613,8 +1613,26 @@
 
  drop_inject_time  - Time after which particle injection begins
 
- drop_traj_elapse  - Time between Lagrangian droplet trajectory writes
-                     (default/negative = every model timestep, zero = disabled)
+ drop_traj - Write sampled droplet trajectories (0 = off, 1 = on).
+             Writes one cm1out_trajectories.nc per run with a netCDF-4 build
+             (USE_NETCDF=true). A fresh run replaces the file. A restart in
+             the same directory appends to complete output ending at or before
+             the restart time. Move the file aside to start a separate history.
+             The obs dimension stores time and the sampled particle state.
+             trajectory_index is a zero-based index into the trajectory
+             dimension, which stores the integer particle ID and creation rank.
+             The Fortran netCDF indices limit each file to 2,147,483,647 records.
+
+ drop_traj_stride - Sample roughly 1 in this many superdroplets (default 10000).
+                    1 records every particle. Selection follows its ID across ranks.
+
+ drop_traj_elapse - Time in seconds between trajectory writes. A negative value
+                   (default) samples every main timestep before droplet updates.
+                   A positive value samples at the first step at or after an
+                   interval boundary. A near-zero value disables trajectory output.
+
+ drop_traj_start, drop_traj_end - Inclusive time window in seconds. Default is
+                                  0 to the end of the run (negative end time).
 
  tauc_mult_factor  - Multiplier applied to the minimum cloud relaxation time
                      1/(4*pi*Dv*sum(multiplicity*radius)/cell volume) when

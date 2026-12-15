@@ -176,7 +176,7 @@
       use parcel_module, only : parcel_driver
       use droplet_module, only : droplet_driver,droplet_injection_driver, &
           compute_droplet_substeps,droplet_coalescence_driver, &
-          project_droplet_qc_effc,write_drop_traj, &
+          project_droplet_qc_effc,write_drop_traj,drop_traj_elapse_tol, &
           report_droplet_solver_diagnostics,finish_population_feedback
       use pdcomp_module, only : pidcomp
       use lsnudge_module
@@ -370,7 +370,6 @@
       real :: drop_diag_min_local(2),drop_diag_min_global(2)
       real :: drop_diag_max_local(4),drop_diag_max_global(4)
       double precision :: dbldt_dropsub,mtime_dropsub
-      real, parameter :: drop_traj_elapse_tol = 1.0e-6
       logical, save :: drop_traj_zero_warned = .false.
       logical :: drop_cq_warned
 
@@ -983,12 +982,12 @@
           ! output-time boundary is crossed.
           if (drop_traj.eq.1) then
             if (drop_traj_elapse.lt.-drop_traj_elapse_tol) then
-              call write_drop_traj(nstep,real(mtime),pdata)
+              call write_drop_traj(mtime,pdata)
             elseif (drop_traj_elapse.gt.drop_traj_elapse_tol) then
               if (nstep.eq.1 .or. &
                   floor((mtime-dble(dtlast))/dble(drop_traj_elapse)).ne. &
                   floor(mtime/dble(drop_traj_elapse))) then
-                call write_drop_traj(nstep,real(mtime),pdata)
+                call write_drop_traj(mtime,pdata)
               endif
             elseif (myid.eq.0 .and. .not. drop_traj_zero_warned) then
               write(*,*) 'WARNING drop_traj_elapse is near zero; disabling trajectory output'

@@ -59,7 +59,8 @@ end module cuda_rt
       use azimavg_module
       use hifrq_module, only : writeout_hifrq
       use parcel_module
-      use droplet_module, only : droplet_diag,write_drop_snapshot_nc
+      use droplet_module, only : droplet_diag,write_drop_snapshot_nc, &
+                                 init_drop_traj,close_drop_traj,drop_traj_elapse_tol
       use init_physics_module
       use init_surface_module
       use ib_module
@@ -2781,6 +2782,11 @@ end module cuda_rt
 
       nstep0 = nstep
 
+      if( iprcl.eq.1 .and. prcl_droplet.ge.1 .and. drop_traj.eq.1 .and. &
+          abs(drop_traj_elapse).gt.drop_traj_elapse_tol )then
+        call init_drop_traj(mtime,restarted,restart_prcl,pdata)
+      endif
+
 
       IF( startup )THEN
         ! starting from t=0:  skip solve and write initial conditions
@@ -4173,6 +4179,7 @@ end module cuda_rt
     ENDDO  timeloop
 
     !$acc end data
+    call close_drop_traj()
     !c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c!
 
 
