@@ -162,7 +162,7 @@
           pi_chamber%particle_gravity = -sqrt(9.81*g)
           pi_chamber%vapor_sink = 0.0
           pi_chamber%source_rate = 0.1d0
-          pi_chamber%aerosol_dry_radius = 70.0d-9
+          pi_chamber%aerosol_dry_radius = 35.0d-9  ! 70 nm dry diameter
           pi_chamber%aerosol_kappa = 1.28d0
           pi_chamber%aerosol_rh = 0.95d0
         endif

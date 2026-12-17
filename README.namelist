@@ -209,7 +209,7 @@
              1 = project configuration (requires testcase=16 and axisymm=0)
              The project uses g=9.81 m/s^2, surface pressure p00, particle
              acceleration -sqrt(9.81*g), and a zero uniform vapor sink.
-             Startup and injected salt aerosols use a 70 nm dry radius,
+             Startup and injected salt aerosols use a 70 nm dry diameter,
              kappa=1.28, and a wet radius in equilibrium at 95% RH and 290 K.
              The injection rate coefficient is 0.1 cm^-3 min^-1 (0.01 for
              the benchmark), with the existing conversion to superdroplets.
